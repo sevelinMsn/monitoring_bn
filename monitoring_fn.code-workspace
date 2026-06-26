@@ -1,0 +1,11 @@
+{
+	"folders": [
+		{
+			"path": "../monitoring_fn"
+		},
+		{
+			"path": "."
+		}
+	],
+	"settings": {}
+}

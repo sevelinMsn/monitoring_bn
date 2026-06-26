@@ -1,0 +1,155 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Seed configuration
+// Run: npm run prisma:seed or npx prisma db seed
+
+// Connection URL lives in prisma.config.ts (Prisma ORM 7+). Do not put `url` here.
+datasource db {
+  provider = "postgresql"
+}
+
+// System role: SUPER_ADMIN (or ADMIN) - controls entire system, no organization
+// Organization roles: ORGANIZATION_OWNER (org admin), MANAGER, DEVELOPER, VIEWER
+enum UserRole {
+  SUPER_ADMIN        // System-wide: control all organizations
+  ADMIN              // System-wide: same as SUPER_ADMIN (backward compat)
+  ORGANIZATION_OWNER // Org admin: do everything within organization
+  MANAGER            // Org: manage projects, view metrics
+  DEVELOPER          // Org: use API keys, send logs, view
+  VIEWER             // Org: view only (dashboard, logs)
+}
+
+model User {
+  id             String    @id @default(uuid())
+  email          String    @unique
+  password       String
+  firstName      String?   @map("first_name")
+  lastName       String?   @map("last_name")
+  role           UserRole  @default(DEVELOPER)
+  organizationId String?   @map("organization_id")
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  isActive       Boolean   @default(true) @map("is_active")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  
+  users     User[]
+  projects  Project[]
+
+  @@map("organizations")
+}
+
+model Project {
+  id                  String   @id @default(uuid())
+  name                String
+  apiKey              String   @unique @map("api_key")
+  organizationId      String   @map("organization_id")
+  organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+  apiHealthEndpoints  ApiHealthEndpoint[]
+  transactionLogs     TransactionLog[]
+  sdkTelemetryLogs    SdkTelemetryLog[]
+
+  @@map("projects")
+}
+
+model ApiHealthEndpoint {
+  id              String   @id @default(uuid())
+  projectId       String   @map("project_id")
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  provider        String   // e.g. "MTN", "Airtel"
+  endpointUrl     String   @map("endpoint_url")
+  intervalSeconds Int      @default(300) @map("interval_seconds")
+  isActive         Boolean  @default(true) @map("is_active")
+  /// When the current down incident started (first failed check after success). Cleared when up.
+  downIncidentStartedAt DateTime? @map("down_incident_started_at")
+  /// 0 = no active email sequence; 1 = initial email sent; 2 = +1min sent; 3 = +6min org-wide sent
+  downEmailStage  Int      @default(0) @map("down_email_stage")
+  /// User acknowledged; no further down emails until the endpoint recovers (success), then resets.
+  suppressDownEmails Boolean @default(false) @map("suppress_down_emails")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  logs            ApiHealthLog[]
+
+  @@map("api_health_endpoints")
+}
+
+model ApiHealthLog {
+  id             String   @id @default(uuid())
+  endpointId     String   @map("endpoint_id")
+  endpoint       ApiHealthEndpoint @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  httpStatus     Int?     @map("http_status")
+  responseTimeMs Int?     @map("response_time_ms")
+  success        Boolean
+  errorMessage   String?  @map("error_message")
+  /// Raw response body (truncated when stored; TEXT)
+  responseBody   String?  @map("response_body") @db.Text
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("api_health_logs")
+}
+
+model TransactionLog {
+  id                  String    @id @default(uuid())
+  projectId           String    @map("project_id")
+  project             Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  provider            String
+  amount              Float?
+  httpStatus          Int?      @map("http_status")
+  providerStatus      String?   @map("provider_status")
+  requestSentAt       DateTime? @map("request_sent_at")
+  responseReceivedAt  DateTime? @map("response_received_at")
+  callbackReceivedAt  DateTime? @map("callback_received_at")
+  errorMessage        String?   @map("error_message")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  @@map("transaction_logs")
+}
+
+/// Native @signaliq/sdk telemetry (operations, HTTP spans, latency). Distinct from payment-oriented TransactionLog.
+model SdkTelemetryLog {
+  id           String    @id @default(uuid())
+  projectId    String    @map("project_id")
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  kind         String?
+  operation    String
+  latencyMs    Int       @map("latency_ms")
+  success      Boolean
+  httpStatus   Int?      @map("http_status")
+  method       String?
+  url          String?   @db.Text
+  errorMessage String?   @map("error_message") @db.Text
+  companyId    String?   @map("company_id")
+  recordedAt   DateTime? @map("recorded_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([projectId])
+  @@index([projectId, createdAt])
+  @@map("sdk_telemetry_logs")
+}
+
+model Alert {
+  id          String   @id @default(uuid())
+  projectId   String?  @map("project_id")
+  type        String
+  description String
+  status      String   @default("triggered")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("alerts")
+}
